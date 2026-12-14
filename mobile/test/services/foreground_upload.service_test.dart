@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -5,11 +6,13 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
+import 'package:immich_mobile/platform/connectivity_api.g.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
 import 'package:mocktail/mocktail.dart';
@@ -104,6 +107,180 @@ void main() {
     });
     return captured;
   }
+
+  group('uploadCandidates', () {
+    setUp(() {
+      when(() => mockStorageRepository.clearCache()).thenAnswer((_) async {});
+      when(() => mockConnectivityApi.getCapabilities()).thenAnswer((_) async => [NetworkCapability.unmetered]);
+    });
+
+    List<LocalAsset> stubCandidates(String userId, int count) {
+      final assets = List.generate(count, (index) => LocalAssetStub.image1.copyWith(id: '$userId-$index'));
+      final entity = MockAssetEntity();
+      when(() => entity.isLivePhoto).thenReturn(false);
+      when(() => mockBackupRepository.getCandidates(userId)).thenAnswer((_) async => assets);
+      for (final asset in assets) {
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => entity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => File('/${asset.id}.jpg'));
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => asset.name);
+      }
+      return assets;
+    }
+
+    void stubUploads(Future<UploadResult> Function(String id) upload) {
+      when(
+        () => mockUploadRepository.uploadFile(
+          file: any(named: 'file'),
+          originalFileName: any(named: 'originalFileName'),
+          fields: any(named: 'fields'),
+          cancelToken: any(named: 'cancelToken'),
+          onProgress: any(named: 'onProgress'),
+          logContext: any(named: 'logContext'),
+        ),
+      ).thenAnswer((invocation) {
+        final fields = invocation.namedArguments[#fields] as Map<String, String>;
+        return upload(fields['deviceAssetId']!);
+      });
+    }
+
+    test('service cancel stops all active runs', () async {
+      stubCandidates('run-a', 6);
+      stubCandidates('run-b', 6);
+      final startedA = Completer<void>();
+      final startedB = Completer<void>();
+      final result = Completer<UploadResult>();
+      final uploadsA = <String>[];
+      final uploadsB = <String>[];
+      stubUploads((id) {
+        final uploads = id.startsWith('run-a-') ? uploadsA : uploadsB;
+        final started = id.startsWith('run-a-') ? startedA : startedB;
+        uploads.add(id);
+        if (uploads.length == 3) {
+          started.complete();
+        }
+        return result.future;
+      });
+
+      final runA = sut.uploadCandidates('run-a', Completer<void>());
+      await startedA.future;
+      final runB = sut.uploadCandidates('run-b', Completer<void>());
+      await startedB.future;
+      sut.cancel();
+      result.complete(UploadResult.success(remoteAssetId: 'remote'));
+      await Future.wait([runA, runB]);
+
+      expect(uploadsA, hasLength(3));
+      expect(uploadsB, hasLength(3));
+    });
+
+    for (final sequential in [false, true]) {
+      final mode = sequential ? 'sequential' : 'worker pool';
+      final workers = sequential ? 1 : 3;
+
+      test('a cancelled older run cannot stop a newer $mode run', () async {
+        stubCandidates('run-a', 6);
+        final candidatesB = stubCandidates('run-b', 6);
+        final startedA = Completer<void>();
+        final startedB = Completer<void>();
+        final resultA = Completer<UploadResult>();
+        final resultB = Completer<UploadResult>();
+        final uploadsA = <String>[];
+        final uploadsB = <String>[];
+        final succeededB = <String>[];
+
+        stubUploads((id) {
+          if (id.startsWith('run-a-')) {
+            uploadsA.add(id);
+            if (uploadsA.length == 3) {
+              startedA.complete();
+            }
+            return resultA.future;
+          }
+          uploadsB.add(id);
+          if (uploadsB.length == workers) {
+            startedB.complete();
+          }
+          return resultB.future;
+        });
+
+        final cancelA = Completer<void>();
+        final runA = sut.uploadCandidates('run-a', cancelA);
+        await startedA.future;
+        cancelA.complete();
+
+        final runB = sut.uploadCandidates(
+          'run-b',
+          Completer<void>(),
+          useSequentialUpload: sequential,
+          callbacks: UploadCallbacks(onSuccess: (id, _) => succeededB.add(id)),
+        );
+        await startedB.future;
+
+        // With the old shared flag, B resets it while holding its first wave in flight.
+        // Wait for A's cancelled results to be processed before releasing B.
+        resultA.complete(UploadResult.cancelled());
+        await runA;
+        resultB.complete(UploadResult.success(remoteAssetId: 'remote-b'));
+        await runB;
+
+        expect(uploadsA, hasLength(3));
+        expect(uploadsB, unorderedEquals(candidatesB.map((asset) => asset.id)));
+        expect(succeededB, unorderedEquals(candidatesB.map((asset) => asset.id)));
+      });
+
+      for (final stop in ['cancelled result', 'quota exceeded', 'cancel token', 'service cancel']) {
+        test('$mode stops its own run on $stop and allows a later run', () async {
+          stubCandidates('run', 6);
+          final started = Completer<void>();
+          final result = Completer<UploadResult>();
+          final uploads = <String>[];
+          final errors = <String>[];
+          stubUploads((id) {
+            uploads.add(id);
+            if (uploads.length == workers) {
+              started.complete();
+            }
+            return result.future;
+          });
+
+          final cancelToken = Completer<void>();
+          final run = sut.uploadCandidates(
+            'run',
+            cancelToken,
+            useSequentialUpload: sequential,
+            callbacks: UploadCallbacks(onError: (_, message) => errors.add(message)),
+          );
+          await started.future;
+          if (stop == 'cancel token') {
+            cancelToken.complete();
+          } else if (stop == 'service cancel') {
+            sut.cancel();
+          }
+          result.complete(
+            stop == 'cancelled result'
+                ? UploadResult.cancelled()
+                : stop == 'quota exceeded'
+                ? UploadResult.error(errorMessage: 'Quota has been exceeded!')
+                : UploadResult.success(remoteAssetId: 'remote'),
+          );
+          await run;
+
+          expect(uploads, hasLength(workers));
+          expect(errors, stop == 'quota exceeded' ? List.filled(workers, 'Quota has been exceeded!') : isEmpty);
+
+          final laterCandidates = stubCandidates('later', 6);
+          final laterUploads = <String>[];
+          stubUploads((id) async {
+            laterUploads.add(id);
+            return UploadResult.success(remoteAssetId: 'remote-later');
+          });
+          await sut.uploadCandidates('later', Completer<void>(), useSequentialUpload: sequential);
+          expect(laterUploads, unorderedEquals(laterCandidates.map((asset) => asset.id)));
+        });
+      }
+    }
+  });
 
   group('uploadSingleAsset', () {
     test('should upload the motion part hidden and keep the still image visible', () async {

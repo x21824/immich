@@ -1,0 +1,77 @@
+name: Build fixed Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/backup-abort-flag]
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Create release keystore
+        working-directory: ./mobile
+        env:
+          KEY_JKS: ${{ secrets.KEY_JKS }}
+          ALIAS: ${{ secrets.ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEY_JKS ALIAS ANDROID_KEY_PASSWORD ANDROID_STORE_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Required signing secret $name is empty. Refusing to build an unsigned or debug-signed APK."
+              exit 1
+            fi
+          done
+          printf '%s' "$KEY_JKS" | base64 --decode > android/key.jks
+          if [[ ! -s android/key.jks ]]; then
+            echo '::error::Decoded KEY_JKS is empty. Refusing to build a debug-signed APK.'
+            exit 1
+          fi
+
+      - name: Set up mise tools
+        uses: jdx/mise-action@v3
+        with:
+          working_directory: ./mobile
+          install_args: java aqua:flutter/flutter rust node pnpm npm:@openapitools/openapi-generator-cli
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: ''
+
+      - name: Install codegen formatting dependencies
+        run: pnpm --filter immich-monorepo install --frozen-lockfile
+
+      - name: Install mobile dependencies
+        run: mise //mobile:install:ci
+
+      - name: Generate mobile code
+        run: mise //mobile:codegen
+
+      - name: Test foreground uploads
+        working-directory: ./mobile
+        run: flutter test test/services/foreground_upload.service_test.dart
+
+      - name: Build signed ARM64 release APK
+        working-directory: ./mobile
+        env:
+          ALIAS: ${{ secrets.ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64
+
+      - name: Upload APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: immich-fixed-apk
+          path: mobile/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error

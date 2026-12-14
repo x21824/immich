@@ -37,6 +37,14 @@ class UploadCallbacks {
   const UploadCallbacks({this.onProgress, this.onSuccess, this.onError, this.onICloudProgress});
 }
 
+class _UploadRunState {
+  bool aborted = false;
+
+  void abort() {
+    aborted = true;
+  }
+}
+
 final foregroundUploadServiceProvider = Provider((ref) {
   // ignore: dispose-provided-instances
   return ForegroundUploadService(
@@ -72,7 +80,7 @@ class ForegroundUploadService {
   final AssetService _assetService;
   final Logger _logger = Logger('ForegroundUploadService');
 
-  bool shouldAbortUpload = false;
+  final _activeRuns = <_UploadRunState>{};
 
   Future<({int total, int remainder, int processing})> getBackupCounts(String userId) {
     return _backupRepository.getAllCounts(userId);
@@ -108,7 +116,8 @@ class ForegroundUploadService {
           final requireWifi = _shouldRequireWiFi(asset);
           return requireWifi && !hasWifi;
         },
-        processItem: (asset) => uploadSingleAsset(asset, cancelToken, callbacks: callbacks),
+        processItem: (asset, abortRun) =>
+            uploadSingleAsset(asset, cancelToken, callbacks: callbacks, onAbort: abortRun),
       );
     }
   }
@@ -120,21 +129,26 @@ class ForegroundUploadService {
     required bool hasWifi,
     required UploadCallbacks callbacks,
   }) async {
-    await _storageRepository.clearCache();
-    shouldAbortUpload = false;
+    final run = _UploadRunState();
+    _activeRuns.add(run);
+    try {
+      await _storageRepository.clearCache();
 
-    for (final asset in items) {
-      if (shouldAbortUpload || cancelToken.isCompleted) {
-        break;
+      for (final asset in items) {
+        if (run.aborted || cancelToken.isCompleted) {
+          break;
+        }
+
+        final requireWifi = _shouldRequireWiFi(asset);
+        if (requireWifi && !hasWifi) {
+          _logger.warning('Skipping upload for ${asset.id} because it requires WiFi');
+          continue;
+        }
+
+        await uploadSingleAsset(asset, cancelToken, callbacks: callbacks, onAbort: run.abort);
       }
-
-      final requireWifi = _shouldRequireWiFi(asset);
-      if (requireWifi && !hasWifi) {
-        _logger.warning('Skipping upload for ${asset.id} because it requires WiFi');
-        continue;
-      }
-
-      await uploadSingleAsset(asset, cancelToken, callbacks: callbacks);
+    } finally {
+      _activeRuns.remove(run);
     }
   }
 
@@ -151,7 +165,7 @@ class ForegroundUploadService {
     await _executeWithWorkerPool<LocalAsset>(
       items: localAssets,
       cancelToken: cancelToken,
-      processItem: (asset) => uploadSingleAsset(asset, cancelToken, callbacks: callbacks),
+      processItem: (asset, abortRun) => uploadSingleAsset(asset, cancelToken, callbacks: callbacks, onAbort: abortRun),
     );
   }
 
@@ -169,7 +183,7 @@ class ForegroundUploadService {
     await _executeWithWorkerPool<File>(
       items: files,
       cancelToken: cancelToken,
-      processItem: (file) async {
+      processItem: (file, _) async {
         final fileId = p.hash(file.path).toString();
 
         final result = await _uploadSingleFile(
@@ -190,7 +204,9 @@ class ForegroundUploadService {
   }
 
   void cancel() {
-    shouldAbortUpload = true;
+    for (final run in _activeRuns) {
+      run.abort();
+    }
   }
 
   /// Generic worker pool for concurrent uploads
@@ -203,50 +219,57 @@ class ForegroundUploadService {
   Future<void> _executeWithWorkerPool<T>({
     required List<T> items,
     required Completer<void>? cancelToken,
-    required Future<void> Function(T item) processItem,
+    required Future<void> Function(T item, VoidCallback abortRun) processItem,
     bool Function(T item)? shouldSkip,
     int concurrentWorkers = 3,
   }) async {
-    await _storageRepository.clearCache();
-    shouldAbortUpload = false;
+    final run = _UploadRunState();
+    _activeRuns.add(run);
+    try {
+      await _storageRepository.clearCache();
 
-    int currentIndex = 0;
+      int currentIndex = 0;
 
-    Future<void> worker() async {
-      while (true) {
-        if (shouldAbortUpload || (cancelToken != null && cancelToken.isCompleted)) {
-          break;
+      Future<void> worker() async {
+        while (true) {
+          if (run.aborted || (cancelToken != null && cancelToken.isCompleted)) {
+            break;
+          }
+
+          final index = currentIndex;
+          if (index >= items.length) {
+            break;
+          }
+          currentIndex++;
+
+          final item = items[index];
+
+          if (shouldSkip?.call(item) ?? false) {
+            continue;
+          }
+
+          await processItem(item, run.abort);
         }
-
-        final index = currentIndex;
-        if (index >= items.length) {
-          break;
-        }
-        currentIndex++;
-
-        final item = items[index];
-
-        if (shouldSkip?.call(item) ?? false) {
-          continue;
-        }
-
-        await processItem(item);
       }
-    }
 
-    final workerFutures = <Future<void>>[];
-    for (int i = 0; i < concurrentWorkers; i++) {
-      workerFutures.add(worker());
-    }
+      final workerFutures = <Future<void>>[];
+      for (int i = 0; i < concurrentWorkers; i++) {
+        workerFutures.add(worker());
+      }
 
-    await Future.wait(workerFutures);
+      await Future.wait(workerFutures);
+    } finally {
+      _activeRuns.remove(run);
+    }
   }
 
+  /// [onAbort] stops only the upload run that scheduled this asset.
   @visibleForTesting
   Future<void> uploadSingleAsset(
     LocalAsset asset,
     Completer<void>? cancelToken, {
     required UploadCallbacks callbacks,
+    VoidCallback? onAbort,
   }) async {
     final t = StaticTranslations.instance;
     final assetNotFoundOnDevice = CurrentPlatform.isAndroid
@@ -392,7 +415,7 @@ class ForegroundUploadService {
       if (result.isSuccess && result.remoteAssetId != null) {
         await _handleUploadSuccess(asset, result.remoteAssetId!, callbacks);
       } else if (result.isCancelled) {
-        shouldAbortUpload = true;
+        onAbort?.call();
       } else if (result.errorMessage != null) {
         _logger.severe(
           () =>
@@ -403,7 +426,7 @@ class ForegroundUploadService {
         callbacks.onError?.call(asset.localId!, result.errorMessage!);
 
         if (result.errorMessage == "Quota has been exceeded!") {
-          shouldAbortUpload = true;
+          onAbort?.call();
         }
       }
     } catch (error, stackTrace) {

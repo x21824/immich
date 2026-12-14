@@ -1,3 +1,7 @@
+## Android backup fix
+
+This fork is based on Immich 3.4.2 and fixes the Android app stopping after 3 uploads per open because a cancelled backup run could switch off the run that replaced it. Apart from this fix, its regression tests, and the fork build workflow, it is otherwise unmodified [upstream Immich](https://github.com/immich-app/immich) under the AGPL-3.0 license.
+
 <p align="center"> 
   <br/>
   <a href="https://opensource.org/license/agpl-v3"><img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg?color=3F51B5&style=for-the-badge&label=License&logoColor=000000&labelColor=ececec" alt="License: AGPLv3"></a>
