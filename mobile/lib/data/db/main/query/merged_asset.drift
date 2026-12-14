@@ -4,7 +4,7 @@ import '../table/local/asset.dart';
 import '../table/local/album.dart';
 import '../table/local/album_asset.dart';
 
-mergedAsset:
+mergedAsset(:only_on_device AS BOOLEAN):
 SELECT
 	rae.id as remote_id,
 	(SELECT lae.id FROM local_asset_entity lae WHERE lae.checksum = rae.checksum LIMIT 1) as local_id,
@@ -36,7 +36,8 @@ LEFT JOIN
 	stack_entity se ON rae.stack_id = se.id
 WHERE
 	rae.deleted_at IS NULL
-	AND $on_device
+	-- Mirrors device_asset.dart: a local row with the same checksum.
+	AND (NOT :only_on_device OR EXISTS (SELECT 1 FROM local_asset_entity lae2 WHERE lae2.checksum = rae.checksum))
 	AND rae.visibility = 0 -- timeline visibility
 	AND rae.owner_id IN :user_ids
 	AND rae.group_date IS NOT NULL
@@ -91,7 +92,7 @@ AND lae.group_date IS NOT NULL
 ORDER BY group_date DESC, created_at DESC
 LIMIT $limit;
 
-mergedBucket(:group_by AS INTEGER):
+mergedBucket(:group_by AS INTEGER, :only_on_device AS BOOLEAN):
 SELECT
 	COUNT(*) as asset_count,
 	bucket_date
@@ -108,7 +109,8 @@ FROM
         stack_entity se ON rae.stack_id = se.id
 	WHERE
 		rae.deleted_at IS NULL
-	AND $on_device
+		-- Mirrors device_asset.dart: a local row with the same checksum.
+		AND (NOT :only_on_device OR EXISTS (SELECT 1 FROM local_asset_entity lae2 WHERE lae2.checksum = rae.checksum))
 		AND rae.visibility = 0 -- timeline visibility
 		AND rae.owner_id in :user_ids
 		AND rae.group_date IS NOT NULL

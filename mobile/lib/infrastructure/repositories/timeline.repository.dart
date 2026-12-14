@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart';
+import 'package:immich_mobile/constants/fork.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/local/asset.dart';
 import 'package:immich_mobile/data/db/main/table/remote/asset.dart';
@@ -46,7 +47,7 @@ class TimelineRepository extends DatabaseAccessor<Drift> with $TimelineRepositor
     }
 
     return _db.mergedAssetDrift
-        .mergedBucket(userIds: userIds, groupBy: groupBy.index, onDevice: (rae, se) => onDevice(_db, rae.checksum))
+        .mergedBucket(userIds: userIds, groupBy: groupBy.index, onlyOnDevice: kOnlyShowOnDevice)
         .map((row) {
           final date = row.bucketDate!.truncateDate(groupBy);
           return TimeBucket(date: date, assetCount: row.assetCount);
@@ -56,11 +57,7 @@ class TimelineRepository extends DatabaseAccessor<Drift> with $TimelineRepositor
 
   Future<List<BaseAsset>> _getMainBucketAssets(List<String> userIds, {required int offset, required int count}) {
     return _db.mergedAssetDrift
-        .mergedAsset(
-          userIds: userIds,
-          limit: (_) => Limit(count, offset),
-          onDevice: (rae, se) => onDevice(_db, rae.checksum),
-        )
+        .mergedAsset(userIds: userIds, limit: (_) => Limit(count, offset), onlyOnDevice: kOnlyShowOnDevice)
         .map(
           (row) => row.remoteId != null && row.ownerId != null
               ? RemoteAsset(

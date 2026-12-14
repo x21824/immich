@@ -1,7 +1,6 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
-import 'package:immich_mobile/infrastructure/repositories/device_asset.dart';
 
 import '../../medium/repository_context.dart';
 
@@ -31,23 +30,20 @@ void main() {
   // the timeline pairs headers to assets by running offset into one flat list
   Future<List<(String, String)>> headerForEachAsset(GroupAssetsBy groupBy) async {
     final buckets = await ctx.db.mergedAssetDrift
-        .mergedBucket(groupBy: groupBy.index, userIds: [userId], onDevice: (rae, se) => onDevice(ctx.db, rae.checksum))
+        .mergedBucket(groupBy: groupBy.index, userIds: [userId], onlyOnDevice: true)
         .get();
     final assets = await ctx.db.mergedAssetDrift
-        .mergedAsset(
-          userIds: [userId],
-          limit: (_) => Limit(1000, 0),
-          onDevice: (rae, se) => onDevice(ctx.db, rae.checksum),
-        )
+        .mergedAsset(userIds: [userId], limit: (_) => Limit(1000, 0), onlyOnDevice: true)
         .get();
 
     final pairs = <(String, String)>[];
     var offset = 0;
     for (final bucket in buckets) {
-      for (final asset in assets.skip(offset).take(bucket.assetCount)) {
+      final assetCount = bucket.assetCount.toInt();
+      for (final asset in assets.skip(offset).take(assetCount)) {
         pairs.add(((asset.remoteId ?? asset.localId)!, bucket.bucketDate!));
       }
-      offset += bucket.assetCount;
+      offset += assetCount;
     }
     return pairs;
   }
@@ -65,15 +61,32 @@ void main() {
 
     await ctx.db.remoteAssetEntity.deleteWhere((row) => row.id.equals('ghost'));
     final buckets = await ctx.db.mergedAssetDrift
-        .mergedBucket(
-          groupBy: GroupAssetsBy.day.index,
-          userIds: [userId],
-          onDevice: (rae, se) => onDevice(ctx.db, rae.checksum),
-        )
+        .mergedBucket(groupBy: GroupAssetsBy.day.index, userIds: [userId], onlyOnDevice: true)
         .get();
     expect(buckets.map((b) => b.bucketDate), ['2026-04-26']);
     expect(buckets.single.assetCount, 2);
   });
+
+  for (final onlyOnDevice in [true, false]) {
+    test('merged assets and buckets respect onlyOnDevice: $onlyOnDevice', () async {
+      final date = DateTime.utc(2026, 4, 26, 10);
+      await ctx.newRemoteAsset(id: 'present', ownerId: userId, checksum: 'present', createdAt: date);
+      await ctx.newLocalAsset(checksum: 'present');
+      final absent = await ctx.newRemoteAsset(id: 'absent', ownerId: userId, createdAt: date);
+      // Duplicate phone copies must not duplicate the remote asset or its count.
+      await ctx.newLocalAsset(checksum: 'present');
+
+      final assets = await ctx.db.mergedAssetDrift
+          .mergedAsset(userIds: [userId], limit: (_) => Limit(1000, 0), onlyOnDevice: onlyOnDevice)
+          .get();
+      final buckets = await ctx.db.mergedAssetDrift
+          .mergedBucket(groupBy: GroupAssetsBy.day.index, userIds: [userId], onlyOnDevice: onlyOnDevice)
+          .get();
+
+      expect(assets.map((a) => a.remoteId), unorderedEquals(onlyOnDevice ? ['present'] : ['present', absent.id]));
+      expect(buckets.single.assetCount, onlyOnDevice ? 1 : 2);
+    });
+  }
 
   test('same-day assets order by createdAt like the web timeline', () async {
     await addRemote(

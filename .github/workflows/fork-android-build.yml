@@ -57,6 +57,10 @@ jobs:
       - name: Generate mobile code
         run: mise //mobile:codegen
 
+      - name: Analyze mobile code
+        working-directory: ./mobile
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib test
+
       - name: Test fork behavior
         working-directory: ./mobile
         run: >-
