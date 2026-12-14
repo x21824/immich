@@ -57,9 +57,15 @@ jobs:
       - name: Generate mobile code
         run: mise //mobile:codegen
 
-      - name: Test foreground uploads
+      - name: Test fork behavior
         working-directory: ./mobile
-        run: flutter test test/services/foreground_upload.service_test.dart
+        run: >-
+          flutter test
+          test/services/foreground_upload.service_test.dart
+          test/infrastructure/repositories/merged_asset_drift_test.dart
+          test/medium/repositories/on_device_repository_test.dart
+          test/domain/services/on_device_search_service_test.dart
+          test/presentation/widgets/asset_viewer/on_device_delete_buttons_test.dart
 
       - name: Build signed ARM64 release APK
         working-directory: ./mobile

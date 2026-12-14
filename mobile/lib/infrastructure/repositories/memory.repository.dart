@@ -1,9 +1,11 @@
 import 'package:drift/drift.dart';
+import 'package:immich_mobile/constants/fork.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/memory/memory.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/asset.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/memory.model.dart';
+import 'package:immich_mobile/infrastructure/repositories/device_asset.dart';
 import 'package:immich_mobile/infrastructure/repositories/memory.repository.drift.dart';
 
 @DriftAccessor()
@@ -13,6 +15,7 @@ class MemoryRepository extends DatabaseAccessor<Drift> with $MemoryRepositoryMix
   Drift get _db => attachedDatabase;
 
   Future<List<Memory>> getAll(String ownerId, {bool onlyToday = true, bool onlyFavorites = false}) async {
+    final localId = deviceLocalId(_db, _db.remoteAssetEntity.checksum);
     final query =
         _db.select(_db.memoryEntity).join([
             innerJoin(_db.memoryAssetEntity, _db.memoryAssetEntity.memoryId.equalsExp(_db.memoryEntity.id)),
@@ -23,8 +26,10 @@ class MemoryRepository extends DatabaseAccessor<Drift> with $MemoryRepositoryMix
                   _db.remoteAssetEntity.visibility.equalsValue(AssetVisibility.timeline),
             ),
           ])
+          ..addColumns([localId])
           ..where(_db.memoryEntity.ownerId.equals(ownerId))
-          ..where(_db.memoryEntity.deletedAt.isNull());
+          ..where(_db.memoryEntity.deletedAt.isNull())
+          ..where(onDevice(_db, _db.remoteAssetEntity.checksum));
 
     if (onlyFavorites) {
       query.where(_db.memoryEntity.isSaved.equals(true));
@@ -52,13 +57,14 @@ class MemoryRepository extends DatabaseAccessor<Drift> with $MemoryRepositoryMix
       final asset = row.readTable(_db.remoteAssetEntity);
 
       final entry = memories.putIfAbsent(memory.id, () => (memory: memory, assets: []));
-      entry.assets.add(asset.toDto());
+      entry.assets.add(asset.toDto(localId: row.read(localId)));
     }
 
     return memories.values.map((e) => e.memory.toDto().copyWith(assets: e.assets)).toList(growable: false);
   }
 
   Future<Memory?> get(String memoryId) async {
+    final localId = deviceLocalId(_db, _db.remoteAssetEntity.checksum);
     final query =
         _db.select(_db.memoryEntity).join([
             leftOuterJoin(_db.memoryAssetEntity, _db.memoryAssetEntity.memoryId.equalsExp(_db.memoryEntity.id)),
@@ -69,8 +75,10 @@ class MemoryRepository extends DatabaseAccessor<Drift> with $MemoryRepositoryMix
                   _db.remoteAssetEntity.visibility.equalsValue(AssetVisibility.timeline),
             ),
           ])
+          ..addColumns([localId])
           ..where(_db.memoryEntity.id.equals(memoryId))
           ..where(_db.memoryEntity.deletedAt.isNull())
+          ..where(onDevice(_db, _db.remoteAssetEntity.checksum))
           ..orderBy([OrderingTerm.desc(_db.memoryEntity.memoryAt), OrderingTerm.asc(_db.remoteAssetEntity.createdAt)]);
 
     final rows = await query.get();
@@ -84,14 +92,35 @@ class MemoryRepository extends DatabaseAccessor<Drift> with $MemoryRepositoryMix
 
     for (final row in rows) {
       final asset = row.readTable(_db.remoteAssetEntity);
-      assets.add(asset.toDto());
+      assets.add(asset.toDto(localId: row.read(localId)));
     }
 
     return memory.toDto().copyWith(assets: assets);
   }
 
   Future<int> getCount() {
-    return _db.managers.memoryEntity.count();
+    if (!kOnlyShowOnDevice) return _db.managers.memoryEntity.count();
+    final query =
+        _db.memoryEntity.selectOnly().join([
+            innerJoin(
+              _db.memoryAssetEntity,
+              _db.memoryAssetEntity.memoryId.equalsExp(_db.memoryEntity.id),
+              useColumns: false,
+            ),
+            innerJoin(
+              _db.remoteAssetEntity,
+              _db.remoteAssetEntity.id.equalsExp(_db.memoryAssetEntity.assetId),
+              useColumns: false,
+            ),
+          ])
+          ..addColumns([_db.memoryEntity.id.count(distinct: true)])
+          ..where(
+            _db.memoryEntity.deletedAt.isNull() &
+                _db.remoteAssetEntity.deletedAt.isNull() &
+                onDevice(_db, _db.remoteAssetEntity.checksum) &
+                _db.remoteAssetEntity.visibility.equalsValue(AssetVisibility.timeline),
+          );
+    return query.map((row) => row.read(_db.memoryEntity.id.count(distinct: true))!).getSingle();
   }
 }
 

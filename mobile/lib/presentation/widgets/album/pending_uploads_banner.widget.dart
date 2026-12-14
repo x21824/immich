@@ -21,7 +21,7 @@ class PendingUploadsBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final pending = ref.watch(pendingAlbumUploadsProvider(albumId));
+    final pending = ref.watch(visiblePendingAlbumUploadsProvider(albumId)).valueOrNull ?? const <PendingAlbumUpload>[];
     if (pending.isEmpty) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
@@ -155,7 +155,11 @@ class _PendingUploadsSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final pending = ref.watch(pendingAlbumUploadsProvider(albumId));
+    final visible = ref.watch(visiblePendingAlbumUploadsProvider(albumId));
+    if (visible.isLoading && !visible.hasValue) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final pending = visible.valueOrNull ?? const <PendingAlbumUpload>[];
 
     // Auto-dismiss when the queue empties.
     if (pending.isEmpty) {

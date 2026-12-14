@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/actions/action.dart';
 import 'package:immich_mobile/presentation/actions/delete.action.dart';
 import 'package:immich_mobile/presentation/actions/edit_asset.action.dart';
@@ -19,11 +20,21 @@ import 'package:immich_ui/immich_ui.dart';
 
 // Resolved here rather than as an ActionColumnButton so a hidden restore
 // takes no slot in the spaceEvenly row below.
-List<Widget> _actionColumnButtons(BuildContext context, WidgetRef ref, List<ActionBuilder> actions) => actions
+List<Widget> _actionColumnButtons(
+  BuildContext context,
+  WidgetRef ref,
+  List<ActionBuilder> actions, {
+  bool localOnly = false,
+}) => actions
     .map((a) => a.create(context, ref))
     .nonNulls
     .map<ImmichColumnButton>(
-      (item) => .new(icon: item.icon, label: item.label, onPressed: item.onAction, onLongPress: item.onSecondaryAction),
+      (item) => .new(
+        icon: localOnly ? Icons.no_cell_outlined : item.icon,
+        label: localOnly ? context.t.control_bottom_app_bar_delete_from_local : item.label,
+        onPressed: item.onAction,
+        onLongPress: item.onSecondaryAction,
+      ),
     )
     .toList(growable: false);
 
@@ -55,7 +66,10 @@ class ViewerBottomBar extends ConsumerWidget {
           ]),
           if (asset.hasRemote) ImmichColorOverride(color: null, child: AddActionButton(originalTheme: originalTheme)),
         ],
-        ..._actionColumnButtons(context, ref, const [DeleteAction(source: .viewer)]),
+        // Local-only assets already use DeleteAction's device removal handler.
+        ..._actionColumnButtons(context, ref, [
+          asset.isMerged ? const CleanupLocalAction(source: .viewer) : const DeleteAction(source: .viewer),
+        ], localOnly: asset.isLocalOnly),
       ],
     ];
 

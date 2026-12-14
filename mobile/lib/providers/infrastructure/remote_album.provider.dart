@@ -13,6 +13,7 @@ import 'package:immich_mobile/providers/album/album_sort_by_options.provider.dar
 import 'package:immich_mobile/providers/album/pending_album_uploads.provider.dart';
 import 'package:immich_mobile/providers/backup/asset_upload_progress.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/album.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/device_asset.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
 import 'package:logging/logging.dart';
@@ -37,6 +38,9 @@ class RemoteAlbumNotifier extends Notifier<RemoteAlbumState> {
   @override
   RemoteAlbumState build() {
     _remoteAlbumService = ref.read(remoteAlbumServiceProvider);
+    ref.listen(deviceAssetChangesProvider, (previous, next) {
+      if (previous?.valueOrNull != null && next.hasValue) unawaited(_getAll());
+    });
     return const RemoteAlbumState(albums: []);
   }
 
@@ -90,7 +94,7 @@ class RemoteAlbumNotifier extends Notifier<RemoteAlbumState> {
         assetIds: assetIds,
       );
 
-      state = state.copyWith(albums: [...state.albums, album]);
+      await _getAll();
 
       return album;
     } catch (error, stack) {
@@ -121,7 +125,7 @@ class RemoteAlbumNotifier extends Notifier<RemoteAlbumState> {
         assetIds: candidates.remoteAssetIds,
       );
 
-      state = state.copyWith(albums: [...state.albums, album]);
+      await _getAll();
 
       if (candidates.localAssetsToUpload.isNotEmpty) {
         unawaited(
@@ -157,11 +161,7 @@ class RemoteAlbumNotifier extends Notifier<RemoteAlbumState> {
         order: order,
       );
 
-      final updatedAlbums = state.albums.map((album) {
-        return album.id == albumId ? updatedAlbum : album;
-      }).toList();
-
-      state = state.copyWith(albums: updatedAlbums);
+      await _getAll();
 
       return updatedAlbum;
     } catch (error, stack) {
@@ -192,7 +192,7 @@ class RemoteAlbumNotifier extends Notifier<RemoteAlbumState> {
   Future<({int added, int failed})> addAssets(String albumId, List<String> assetIds) async {
     final result = await _remoteAlbumService.addAssets(albumId: albumId, assetIds: assetIds);
     if (result.added > 0) {
-      await _refreshAlbumInState(albumId);
+      await _getAll();
     }
     return result;
   }
@@ -208,7 +208,7 @@ class RemoteAlbumNotifier extends Notifier<RemoteAlbumState> {
 
     final added = await _remoteAlbumService.linkUploadedAssetToAlbum(albumId, remoteId, currentUser, source);
     if (added > 0) {
-      await _refreshAlbumInState(albumId);
+      await _getAll();
     }
     return added;
   }
@@ -249,7 +249,7 @@ class RemoteAlbumNotifier extends Notifier<RemoteAlbumState> {
         ),
       );
       if (added > 0) {
-        await _refreshAlbumInState(albumId);
+        await _getAll();
       }
       return added;
     } catch (error, stack) {
@@ -268,18 +268,6 @@ class RemoteAlbumNotifier extends Notifier<RemoteAlbumState> {
         }
       }
     }
-  }
-
-  /// Re-reads a single album from the local DB and replaces it in [state] so
-  /// that views bound to the album list (counts, thumbnails) reflect the
-  /// latest junction-table changes without a full `refresh()`.
-  Future<void> _refreshAlbumInState(String albumId) async {
-    final updated = await _remoteAlbumService.get(albumId);
-    if (updated == null) {
-      return;
-    }
-
-    state = state.copyWith(albums: state.albums.map((album) => album.id == albumId ? updated : album).toList());
   }
 
   Future<void> addUsers(String albumId, List<String> userIds) {

@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:immich_mobile/constants/enums.dart';
+import 'package:immich_mobile/constants/fork.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/remote/album.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/album_asset.drift.dart';
@@ -12,6 +12,7 @@ import 'package:immich_mobile/data/db/main/table/remote/asset.drift.dart';
 import 'package:immich_mobile/domain/models/album/album.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/user.model.dart';
+import 'package:immich_mobile/infrastructure/repositories/device_asset.dart';
 import 'package:immich_mobile/infrastructure/repositories/remote_album.repository.drift.dart';
 import 'package:immich_mobile/utils/datetime_helpers.dart';
 
@@ -23,10 +24,36 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
 
   Drift get _db => attachedDatabase;
 
+  Expression<String> _visibleThumbnail() {
+    Expression<String> candidate({bool preferred = false}) {
+      final query =
+          _db.remoteAssetEntity.selectOnly().join([
+              innerJoin(
+                _db.remoteAlbumAssetEntity,
+                _db.remoteAlbumAssetEntity.assetId.equalsExp(_db.remoteAssetEntity.id),
+                useColumns: false,
+              ),
+            ])
+            ..addColumns([_db.remoteAssetEntity.id])
+            ..where(
+              _db.remoteAlbumAssetEntity.albumId.equalsExp(_db.remoteAlbumEntity.id) &
+                  _db.remoteAssetEntity.deletedAt.isNull() &
+                  onDevice(_db, _db.remoteAssetEntity.checksum),
+            )
+            ..orderBy([OrderingTerm.desc(_db.remoteAssetEntity.createdAt)])
+            ..limit(1);
+      if (preferred) {
+        query.where(_db.remoteAssetEntity.id.equalsExp(_db.remoteAlbumEntity.thumbnailAssetId));
+      }
+      return subqueryExpression<String>(query);
+    }
+
+    return coalesce([candidate(preferred: true), candidate()]);
+  }
+
   Future<List<RemoteAlbum>> getAll({Set<SortRemoteAlbumsBy> sortBy = const {SortRemoteAlbumsBy.updatedAt}}) {
-    // Count non-trashed assets via the joined asset table. Filtering trashed assets in the
-    // join condition (instead of the where clause) keeps albums whose assets are all trashed
-    // in the result, the same way truly empty albums are kept
+    // Count qualifying assets in the join. With the fork switch off, retain empty albums too.
+    final thumbnail = _visibleThumbnail();
     final assetCount = _db.remoteAssetEntity.id.count(distinct: true);
 
     final query = _db.remoteAlbumEntity.select().join([
@@ -38,7 +65,8 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
       leftOuterJoin(
         _db.remoteAssetEntity,
         _db.remoteAssetEntity.id.equalsExp(_db.remoteAlbumAssetEntity.assetId) &
-            _db.remoteAssetEntity.deletedAt.isNull(),
+            _db.remoteAssetEntity.deletedAt.isNull() &
+            onDevice(_db, _db.remoteAssetEntity.checksum),
         useColumns: false,
       ),
       leftOuterJoin(
@@ -55,10 +83,10 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
       ),
     ]);
     query
-      ..addColumns([assetCount])
+      ..addColumns([assetCount, thumbnail])
       ..addColumns([_db.userEntity.name, _db.userEntity.id])
       ..addColumns([_db.remoteAlbumUserEntity.userId.count(distinct: true)])
-      ..groupBy([_db.remoteAlbumEntity.id]);
+      ..groupBy([_db.remoteAlbumEntity.id], having: kOnlyShowOnDevice ? assetCount.isBiggerThanValue(0) : null);
 
     if (sortBy.isNotEmpty) {
       final orderings = <OrderingTerm>[];
@@ -76,6 +104,7 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
           (row) => row
               .readTable(_db.remoteAlbumEntity)
               .toDto(
+                deviceThumbnailId: row.read(thumbnail),
                 assetCount: row.read(assetCount) ?? 0,
                 ownerId: row.read(_db.userEntity.id)!,
                 ownerName: row.read(_db.userEntity.name)!,
@@ -86,6 +115,7 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
   }
 
   Future<RemoteAlbum?> get(String albumId) {
+    final thumbnail = _visibleThumbnail();
     final assetCount = _db.remoteAssetEntity.id.count(distinct: true);
 
     final query =
@@ -98,7 +128,8 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
             leftOuterJoin(
               _db.remoteAssetEntity,
               _db.remoteAssetEntity.id.equalsExp(_db.remoteAlbumAssetEntity.assetId) &
-                  _db.remoteAssetEntity.deletedAt.isNull(),
+                  _db.remoteAssetEntity.deletedAt.isNull() &
+                  onDevice(_db, _db.remoteAssetEntity.checksum),
               useColumns: false,
             ),
             leftOuterJoin(
@@ -115,7 +146,7 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
             ),
           ])
           ..where(_db.remoteAlbumEntity.id.equals(albumId))
-          ..addColumns([assetCount])
+          ..addColumns([assetCount, thumbnail])
           ..addColumns([_db.userEntity.name, _db.userEntity.id])
           ..addColumns([_db.remoteAlbumUserEntity.userId.count(distinct: true)])
           ..groupBy([_db.remoteAlbumEntity.id]);
@@ -125,6 +156,7 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
           (row) => row
               .readTable(_db.remoteAlbumEntity)
               .toDto(
+                deviceThumbnailId: row.read(thumbnail),
                 assetCount: row.read(assetCount) ?? 0,
                 ownerId: row.read(_db.userEntity.id)!,
                 ownerName: row.read(_db.userEntity.name)!,
@@ -223,7 +255,7 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
 
   Stream<(DateTime, DateTime)> watchDateRange(String albumId) {
     final query = _db.remoteAlbumAssetEntity.selectOnly()
-      ..where(_db.remoteAlbumAssetEntity.albumId.equals(albumId))
+      ..where(_db.remoteAlbumAssetEntity.albumId.equals(albumId) & onDevice(_db, _db.remoteAssetEntity.checksum))
       ..addColumns([_db.remoteAssetEntity.createdAt.min(), _db.remoteAssetEntity.createdAt.max()])
       ..join([
         innerJoin(_db.remoteAssetEntity, _db.remoteAssetEntity.id.equalsExp(_db.remoteAlbumAssetEntity.assetId)),
@@ -277,9 +309,12 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
   Future<List<RemoteAsset>> getAssets(String albumId) {
     final query = _db.remoteAlbumAssetEntity.select().join([
       innerJoin(_db.remoteAssetEntity, _db.remoteAssetEntity.id.equalsExp(_db.remoteAlbumAssetEntity.assetId)),
-    ])..where(_db.remoteAlbumAssetEntity.albumId.equals(albumId));
+    ])..where(_db.remoteAlbumAssetEntity.albumId.equals(albumId) & onDevice(_db, _db.remoteAssetEntity.checksum));
 
-    return query.map((row) => row.readTable(_db.remoteAssetEntity).toDto()).get();
+    return query
+        .map((row) => row.readTable(_db.remoteAssetEntity).toDto())
+        .get()
+        .then((assets) async => (await deviceAssets(_db, assets)).cast<RemoteAsset>());
   }
 
   Future<int> addAssets(String albumId, List<String> assetIds) async {
@@ -368,6 +403,8 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
   }
 
   Stream<RemoteAlbum?> watchAlbum(String albumId) {
+    final thumbnail = _visibleThumbnail();
+    final assetCount = _db.remoteAssetEntity.id.count(distinct: true);
     final query =
         _db.remoteAlbumEntity.select().join([
             leftOuterJoin(
@@ -377,7 +414,9 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
             ),
             leftOuterJoin(
               _db.remoteAssetEntity,
-              _db.remoteAssetEntity.id.equalsExp(_db.remoteAlbumAssetEntity.assetId),
+              _db.remoteAssetEntity.id.equalsExp(_db.remoteAlbumAssetEntity.assetId) &
+                  _db.remoteAssetEntity.deletedAt.isNull() &
+                  onDevice(_db, _db.remoteAssetEntity.checksum),
               useColumns: false,
             ),
             leftOuterJoin(
@@ -394,6 +433,7 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
             ),
           ])
           ..where(_db.remoteAlbumEntity.id.equals(albumId))
+          ..addColumns([assetCount, thumbnail])
           ..addColumns([_db.userEntity.name, _db.userEntity.id])
           ..addColumns([_db.remoteAlbumUserEntity.userId.count(distinct: true)])
           ..groupBy([_db.remoteAlbumEntity.id]);
@@ -402,6 +442,8 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
       final album = row
           .readTable(_db.remoteAlbumEntity)
           .toDto(
+            deviceThumbnailId: row.read(thumbnail),
+            assetCount: row.read(assetCount) ?? 0,
             ownerId: row.read(_db.userEntity.id)!,
             ownerName: row.read(_db.userEntity.name)!,
             isShared: row.read(_db.remoteAlbumUserEntity.userId.count(distinct: true))! > 0,
@@ -416,33 +458,27 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
       return [];
     }
 
-    final jsonIds = jsonEncode(albumIds);
-    final sqlAgg = aggregation == AssetDateAggregation.start ? 'MIN' : 'MAX';
-
-    final rows = await _db
-        .customSelect(
-          '''
-          SELECT
-            raae.album_id,
-            $sqlAgg(rae.local_date_time) AS asset_date
-          FROM json_each(?) ids
-          INNER JOIN remote_album_asset_entity raae
-            ON raae.album_id = ids.value
-          INNER JOIN remote_asset_entity rae
-            ON rae.id = raae.asset_id
-          GROUP BY raae.album_id
-          ORDER BY asset_date ASC
-          ''',
-          variables: [Variable<String>(jsonIds)],
-          readsFrom: {_db.remoteAlbumAssetEntity, _db.remoteAssetEntity},
-        )
-        .get();
-
-    return rows.map((row) => row.read<String>('album_id')).toList();
+    final albumId = _db.remoteAlbumAssetEntity.albumId;
+    final assetDate = aggregation == AssetDateAggregation.start
+        ? _db.remoteAssetEntity.localDateTime.min()
+        : _db.remoteAssetEntity.localDateTime.max();
+    final query =
+        _db.remoteAlbumAssetEntity.selectOnly().join([
+            innerJoin(
+              _db.remoteAssetEntity,
+              _db.remoteAssetEntity.id.equalsExp(_db.remoteAlbumAssetEntity.assetId),
+              useColumns: false,
+            ),
+          ])
+          ..addColumns([albumId, assetDate])
+          ..where(albumId.isIn(albumIds) & onDevice(_db, _db.remoteAssetEntity.checksum))
+          ..groupBy([albumId])
+          ..orderBy([OrderingTerm.asc(assetDate)]);
+    return query.map((row) => row.read(albumId)!).get();
   }
 
   Future<int> getCount() {
-    return _db.managers.remoteAlbumEntity.count();
+    return getAll().then((albums) => albums.length);
   }
 
   Future<UserDto> getOwner(String albumId) {
@@ -524,6 +560,7 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
       return [];
     }
 
+    final thumbnail = _visibleThumbnail();
     final assetCount = _db.remoteAssetEntity.id.count(distinct: true);
     final query =
         _db.remoteAlbumEntity.select().join([
@@ -535,7 +572,8 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
             leftOuterJoin(
               _db.remoteAssetEntity,
               _db.remoteAssetEntity.id.equalsExp(_db.remoteAlbumAssetEntity.assetId) &
-                  _db.remoteAssetEntity.deletedAt.isNull(),
+                  _db.remoteAssetEntity.deletedAt.isNull() &
+                  onDevice(_db, _db.remoteAssetEntity.checksum),
               useColumns: false,
             ),
             leftOuterJoin(
@@ -552,16 +590,17 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
             ),
           ])
           ..where(_db.remoteAlbumEntity.id.isIn(albumIds))
-          ..addColumns([assetCount])
+          ..addColumns([assetCount, thumbnail])
           ..addColumns([_db.remoteAlbumUserEntity.userId.count(distinct: true)])
           ..addColumns([_db.userEntity.name, _db.userEntity.id])
-          ..groupBy([_db.remoteAlbumEntity.id]);
+          ..groupBy([_db.remoteAlbumEntity.id], having: kOnlyShowOnDevice ? assetCount.isBiggerThanValue(0) : null);
 
     return query
         .map(
           (row) => row
               .readTable(_db.remoteAlbumEntity)
               .toDto(
+                deviceThumbnailId: row.read(thumbnail),
                 ownerId: row.read(_db.userEntity.id)!,
                 ownerName: row.read(_db.userEntity.name) ?? '',
                 isShared: row.read(_db.remoteAlbumUserEntity.userId.count(distinct: true))! > 0,
@@ -573,7 +612,13 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
 }
 
 extension on RemoteAlbumEntityData {
-  RemoteAlbum toDto({int assetCount = 0, required String ownerName, required String ownerId, required bool isShared}) {
+  RemoteAlbum toDto({
+    String? deviceThumbnailId,
+    int assetCount = 0,
+    required String ownerName,
+    required String ownerId,
+    required bool isShared,
+  }) {
     return RemoteAlbum(
       id: id,
       name: name,
@@ -581,7 +626,7 @@ extension on RemoteAlbumEntityData {
       createdAt: createdAt,
       updatedAt: updatedAt,
       description: description,
-      thumbnailAssetId: thumbnailAssetId,
+      thumbnailAssetId: kOnlyShowOnDevice ? deviceThumbnailId : thumbnailAssetId,
       isActivityEnabled: isActivityEnabled,
       order: order,
       assetCount: assetCount,

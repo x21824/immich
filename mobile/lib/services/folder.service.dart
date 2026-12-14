@@ -1,21 +1,37 @@
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/enums.dart';
+import 'package:immich_mobile/constants/fork.dart';
+import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/infrastructure/repositories/device_asset.dart';
 import 'package:immich_mobile/models/folder/recursive_folder.model.dart';
 import 'package:immich_mobile/models/folder/root_folder.model.dart';
+import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 import 'package:immich_mobile/repositories/folder_api.repository.dart';
 import 'package:logging/logging.dart';
 
-final folderServiceProvider = Provider((ref) => FolderService(ref.watch(folderApiRepositoryProvider)));
+final folderServiceProvider = Provider(
+  (ref) => FolderService(ref.watch(folderApiRepositoryProvider), ref.watch(driftProvider)),
+);
 
 class FolderService {
   final FolderApiRepository _folderApiRepository;
   final Logger _log = Logger("FolderService");
 
-  FolderService(this._folderApiRepository);
+  final Drift _db;
+
+  FolderService(this._folderApiRepository, this._db);
 
   Future<RootFolder> getFolderStructure(SortOrder order) async {
-    final paths = await _folderApiRepository.getAllUniquePaths();
+    var paths = await _folderApiRepository.getAllUniquePaths();
+    if (kOnlyShowOnDevice) {
+      // The Views API returns direct folder contents. Keep ancestors of matching paths.
+      final visible = <String>[];
+      for (final path in paths) {
+        if ((await deviceAssets(_db, await _folderApiRepository.getAssetsForPath(path))).isNotEmpty) visible.add(path);
+      }
+      paths = visible;
+    }
 
     // Create folder structure
     final Map<String, List<RecursiveFolder>> folderMap = {};
@@ -83,7 +99,10 @@ class FolderService {
       if (folder is RecursiveFolder) {
         String fullPath = folder.path.isEmpty ? folder.name : '${folder.path}/${folder.name}';
         fullPath = fullPath[0] == '/' ? fullPath.substring(1) : fullPath;
-        final result = await _folderApiRepository.getAssetsForPath(fullPath);
+        final result = (await deviceAssets(
+          _db,
+          await _folderApiRepository.getAssetsForPath(fullPath),
+        )).cast<RemoteAssetExif>();
 
         if (order == SortOrder.desc) {
           result.sort((a, b) => b.createdAt.compareTo(a.createdAt));
@@ -93,7 +112,10 @@ class FolderService {
 
         return result;
       }
-      final result = await _folderApiRepository.getAssetsForPath('/');
+      final result = (await deviceAssets(
+        _db,
+        await _folderApiRepository.getAssetsForPath('/'),
+      )).cast<RemoteAssetExif>();
       return result;
     } catch (e, stack) {
       _log.severe("Failed to fetch assets for folder ${folder is RecursiveFolder ? folder.name : "root"}", e, stack);

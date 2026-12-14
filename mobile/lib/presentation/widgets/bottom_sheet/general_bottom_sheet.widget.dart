@@ -80,7 +80,7 @@ class _GeneralBottomSheetState extends ConsumerState<GeneralBottomSheet> {
         .new(action: ShareAction(source: .timeline)),
         .new(action: ShareLinkAction(source: .timeline)),
         .new(action: DownloadAction(source: .timeline)),
-        .new(action: DeleteAction(source: .timeline)),
+        .new(action: CleanupLocalAction(source: .timeline)),
         .new(action: FavoriteAction(source: .timeline)),
         .new(action: ArchiveAction(source: .timeline)),
         .new(action: TagAction(source: .timeline)),
@@ -88,7 +88,7 @@ class _GeneralBottomSheetState extends ConsumerState<GeneralBottomSheet> {
         .new(action: EditLocationAction(source: .timeline)),
         .new(action: LockAction(source: .timeline)),
         .new(action: StackAction(source: .timeline)),
-        .new(action: CleanupLocalAction(source: .timeline)),
+        .new(action: DeleteAction(source: .timeline)),
         .new(action: UploadAction(source: .timeline)),
       ],
       slivers: [

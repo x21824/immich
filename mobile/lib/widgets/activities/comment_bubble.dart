@@ -10,6 +10,7 @@ import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.pag
 import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.dart';
 import 'package:immich_mobile/providers/infrastructure/asset.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/current_album.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/device_asset.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
@@ -28,7 +29,11 @@ class CommentBubble extends ConsumerWidget {
     final album = ref.watch(currentRemoteAlbumProvider)!;
     final isOwn = activity.user.id == user?.id;
     final canDelete = isOwn || album.ownerId == user?.id;
-    final showThumbnail = !isAssetActivity && activity.assetId != null && activity.assetId!.isNotEmpty;
+    final showThumbnail =
+        !isAssetActivity &&
+        activity.assetId != null &&
+        activity.assetId!.isNotEmpty &&
+        ref.watch(visibleRemoteAssetProvider(activity.assetId!)).valueOrNull != null;
     final isLike = activity.type == ActivityType.like;
     final bgColor = isOwn ? context.colorScheme.primaryContainer : context.colorScheme.surfaceContainer;
 

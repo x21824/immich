@@ -79,12 +79,12 @@ class FavoriteBottomSheet extends ConsumerWidget {
         .new(action: FavoriteAction(source: .timeline)),
         .new(action: ArchiveAction(source: .timeline)),
         .new(action: DownloadAction(source: .timeline)),
-        .new(action: DeleteAction(source: .timeline)),
+        .new(action: CleanupLocalAction(source: .timeline)),
         .new(action: EditDateTimeAction(source: .timeline)),
         .new(action: EditLocationAction(source: .timeline)),
         .new(action: LockAction(source: .timeline)),
         .new(action: StackAction(source: .timeline)),
-        .new(action: CleanupLocalAction(source: .timeline)),
+        .new(action: DeleteAction(source: .timeline)),
       ],
       slivers: multiselect.hasRemote
           ? [const AddToAlbumHeader(), AlbumSelector(onAlbumSelected: addAssetsToAlbum)]

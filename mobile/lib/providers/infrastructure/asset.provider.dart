@@ -1,6 +1,7 @@
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/services/asset.service.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/device_asset.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/repositories/asset_api.repository.dart';
 import 'package:immich_mobile/repositories/asset_media.repository.dart';
@@ -18,6 +19,7 @@ final assetServiceProvider = Provider((ref) {
 });
 
 final placesProvider = FutureProvider<List<(String, String)>>((ref) {
+  ref.watch(deviceAssetChangesProvider);
   final assetService = ref.watch(assetServiceProvider);
   final auth = ref.watch(currentUserProvider);
 

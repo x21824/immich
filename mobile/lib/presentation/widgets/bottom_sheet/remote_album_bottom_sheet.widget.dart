@@ -90,14 +90,14 @@ class _RemoteAlbumBottomSheetState extends ConsumerState<RemoteAlbumBottomSheet>
           .new(action: FavoriteAction(source: .timeline)),
         ],
         const .new(action: DownloadAction(source: .timeline)),
+        const .new(action: CleanupLocalAction(source: .timeline)),
         if (ownsAlbum) ...const [
-          .new(action: DeleteAction(source: .timeline)),
           .new(action: EditDateTimeAction(source: .timeline)),
           .new(action: EditLocationAction(source: .timeline)),
           .new(action: LockAction(source: .timeline)),
           .new(action: StackAction(source: .timeline)),
         ],
-        const .new(action: CleanupLocalAction(source: .timeline)),
+        if (ownsAlbum) const .new(action: DeleteAction(source: .timeline)),
         if (ownsAlbum) ...[
           ActionColumnButton(
             action: RemoveFromAlbumAction(source: .timeline, albumId: widget.album.id),

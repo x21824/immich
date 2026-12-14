@@ -10,6 +10,7 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/asset_edit.model.dart';
 import 'package:immich_mobile/domain/models/exif.model.dart';
 import 'package:immich_mobile/domain/models/stack.model.dart';
+import 'package:immich_mobile/infrastructure/repositories/device_asset.dart';
 import 'package:immich_mobile/infrastructure/repositories/remote_asset.repository.drift.dart';
 import 'package:immich_mobile/utils/option.dart';
 
@@ -28,7 +29,7 @@ class RemoteAssetRepository extends DatabaseAccessor<Drift> with $RemoteAssetRep
               useColumns: false,
             ),
           ])
-          ..where(_db.remoteAssetEntity.id.equals(id))
+          ..where(_db.remoteAssetEntity.id.equals(id) & onDevice(_db, _db.remoteAssetEntity.checksum))
           ..limit(1);
 
     return query.map((row) {
@@ -51,7 +52,8 @@ class RemoteAssetRepository extends DatabaseAccessor<Drift> with $RemoteAssetRep
       ..addColumns([_db.remoteAssetEntity.id])
       ..where(
         _db.remoteAssetEntity.id.isIn(idList) &
-            (_db.remoteAssetEntity.deletedAt.isNotNull() |
+            (onDevice(_db, _db.remoteAssetEntity.checksum).not() |
+                _db.remoteAssetEntity.deletedAt.isNotNull() |
                 _db.remoteAssetEntity.visibility.equalsValue(visibility).not()),
       );
 
@@ -63,9 +65,13 @@ class RemoteAssetRepository extends DatabaseAccessor<Drift> with $RemoteAssetRep
   }
 
   Future<List<RemoteAsset>> getAllDebugForChecksum(String checksum) {
-    final query = _db.remoteAssetEntity.select()..where((row) => row.checksum.equals(checksum));
+    final query = _db.remoteAssetEntity.select()
+      ..where((row) => row.checksum.equals(checksum) & onDevice(_db, row.checksum));
 
-    return query.map((row) => row.toDto()).get();
+    return query
+        .map((row) => row.toDto())
+        .get()
+        .then((assets) async => (await deviceAssets(_db, assets)).cast<RemoteAsset>());
   }
 
   Future<List<RemoteAsset>> getStackChildren(RemoteAsset asset) {
@@ -75,10 +81,13 @@ class RemoteAssetRepository extends DatabaseAccessor<Drift> with $RemoteAssetRep
     }
 
     final query = _db.remoteAssetEntity.select()
-      ..where((row) => row.stackId.equals(stackId) & row.id.equals(asset.id).not())
+      ..where((row) => onDevice(_db, row.checksum) & row.stackId.equals(stackId) & row.id.equals(asset.id).not())
       ..orderBy([(row) => OrderingTerm.asc(row.createdAt)]);
 
-    return query.map((row) => row.toDto()).get();
+    return query
+        .map((row) => row.toDto())
+        .get()
+        .then((assets) async => (await deviceAssets(_db, assets)).cast<RemoteAsset>());
   }
 
   Stream<ExifInfo?> watchExif(String id) => _db.managers.remoteExifEntity
@@ -89,7 +98,7 @@ class RemoteAssetRepository extends DatabaseAccessor<Drift> with $RemoteAssetRep
   Future<List<(String, String)>> getPlaces(String userId) {
     final asset = Subquery(
       _db.remoteAssetEntity.select()
-        ..where((row) => row.ownerId.equals(userId))
+        ..where((row) => row.ownerId.equals(userId) & onDevice(_db, row.checksum))
         ..orderBy([(row) => OrderingTerm.desc(row.createdAt)]),
       "asset",
     );
@@ -223,7 +232,7 @@ class RemoteAssetRepository extends DatabaseAccessor<Drift> with $RemoteAssetRep
   }
 
   Future<int> getCount() {
-    return _db.managers.remoteAssetEntity.count();
+    return _db.remoteAssetEntity.count(where: (row) => onDevice(_db, row.checksum)).getSingle();
   }
 
   Future<List<AssetEdit>> getAssetEdits(String assetId) {

@@ -36,6 +36,7 @@ LEFT JOIN
 	stack_entity se ON rae.stack_id = se.id
 WHERE
 	rae.deleted_at IS NULL
+	AND $on_device
 	AND rae.visibility = 0 -- timeline visibility
 	AND rae.owner_id IN :user_ids
 	AND rae.group_date IS NOT NULL
@@ -107,6 +108,7 @@ FROM
         stack_entity se ON rae.stack_id = se.id
 	WHERE
 		rae.deleted_at IS NULL
+	AND $on_device
 		AND rae.visibility = 0 -- timeline visibility
 		AND rae.owner_id in :user_ids
 		AND rae.group_date IS NOT NULL

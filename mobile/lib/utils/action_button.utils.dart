@@ -78,8 +78,8 @@ enum ActionButtonType {
   removeFromLockFolder,
   removeFromAlbum,
   restoreTrash,
-  deleteLocal,
   delete,
+  deleteLocal,
   advancedInfo;
 
   bool shouldShow(ActionButtonContext context) {
@@ -252,16 +252,18 @@ class ActionButtonBuilder {
     ActionButtonType.share,
     ActionButtonType.moveToLockFolder,
     ActionButtonType.upload,
-    ActionButtonType.delete,
+    ActionButtonType.deleteLocal,
     ActionButtonType.archive,
     ActionButtonType.unarchive,
     ActionButtonType.restoreTrash,
   };
 
   static List<Widget> buildViewerKebabMenu(ActionButtonContext context, BuildContext buildContext) {
-    final visibleButtons = defaultViewerKebabMenuOrder
-        .where((type) => !defaultViewerBottomBarButtons.contains(type) && type.shouldShow(context))
-        .toList();
+    final visibleButtons = defaultViewerKebabMenuOrder.where((type) {
+      if (type == ActionButtonType.delete) return context.asset.isMerged && !context.isInLockedView;
+      if (type == ActionButtonType.deleteLocal) return false;
+      return !defaultViewerBottomBarButtons.contains(type) && type.shouldShow(context);
+    }).toList();
 
     if (visibleButtons.isEmpty) {
       return [];

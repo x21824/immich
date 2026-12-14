@@ -8,18 +8,20 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/memory.model.dart';
+import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/widgets/images/image_provider.dart';
 import 'package:immich_mobile/presentation/widgets/memory/memory_bottom_info.widget.dart';
 import 'package:immich_mobile/presentation/widgets/memory/memory_card.widget.dart';
 import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart';
 import 'package:immich_mobile/providers/haptic_feedback.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/memory.provider.dart';
 import 'package:immich_mobile/utils/system_ui.utils.dart';
 import 'package:immich_mobile/widgets/memories/memory_epilogue.dart';
 import 'package:immich_mobile/widgets/memories/memory_progress_indicator.dart';
 
 /// Expects the current asset to be set via [assetViewerProvider] before navigating to this page
 @RoutePage()
-class MemoryPage extends HookConsumerWidget {
+class MemoryPage extends ConsumerWidget {
   final List<Memory> memories;
   final int memoryIndex;
 
@@ -30,6 +32,40 @@ class MemoryPage extends HookConsumerWidget {
       ref.read(assetViewerProvider.notifier).setAsset(memory.assets.first);
     }
   }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ref
+        .watch(visibleMemorySnapshotProvider(memories))
+        .when(
+          skipLoadingOnReload: true,
+          data: (visible) {
+            if (visible.isEmpty) return const Scaffold(backgroundColor: Colors.black, body: MemoryEpilogue());
+            final selectedId = memories[memoryIndex].id;
+            final index = visible.indexWhere((memory) => memory.id == selectedId);
+            // Changing membership needs new page controllers for the new bounds.
+            final membership = visible
+                .map((memory) => '${memory.id}:${memory.assets.map((a) => a.id).join(',')}')
+                .join('|');
+            return _MemoryPager(key: ValueKey(membership), memories: visible, memoryIndex: index < 0 ? 0 : index);
+          },
+          loading: () => const Scaffold(
+            backgroundColor: Colors.black,
+            body: Center(child: CircularProgressIndicator()),
+          ),
+          error: (error, stack) => Scaffold(
+            appBar: AppBar(),
+            body: Center(child: Text(context.t.scaffold_body_error_occurred)),
+          ),
+        );
+  }
+}
+
+class _MemoryPager extends HookConsumerWidget {
+  final List<Memory> memories;
+  final int memoryIndex;
+
+  const _MemoryPager({required this.memories, required this.memoryIndex, super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

@@ -5,6 +5,7 @@ import 'package:immich_mobile/data/db/main/table/remote/exif.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/map.model.dart';
 import 'package:immich_mobile/domain/services/map.service.dart';
+import 'package:immich_mobile/infrastructure/repositories/device_asset.dart';
 import 'package:immich_mobile/infrastructure/repositories/map.repository.drift.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
@@ -17,6 +18,7 @@ class MapRepository extends DatabaseAccessor<Drift> with $MapRepositoryMixin {
   MapQuery remote(List<String> ownerIds, TimelineMapOptions options) => _mapQueryBuilder(
     assetFilter: (row) {
       Expression<bool> condition =
+          onDevice(_db, row.checksum) &
           row.deletedAt.isNull() &
           row.ownerId.isIn(ownerIds) &
           _db.remoteAssetEntity.visibility.isIn([

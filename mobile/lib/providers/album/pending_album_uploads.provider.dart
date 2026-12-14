@@ -1,6 +1,9 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/infrastructure/repositories/device_asset.dart';
+import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/device_asset.provider.dart';
 
 part 'pending_album_uploads.provider.freezed.dart';
 
@@ -85,3 +88,15 @@ class AlbumPendingUploadsNotifier extends AutoDisposeFamilyNotifier<List<Pending
 
 final pendingAlbumUploadsProvider = NotifierProvider.autoDispose
     .family<AlbumPendingUploadsNotifier, List<PendingAlbumUpload>, String>(AlbumPendingUploadsNotifier.new);
+
+// Keep upload state intact; only its asset previews and displayed counts are filtered.
+final visiblePendingAlbumUploadsProvider = FutureProvider.autoDispose.family<List<PendingAlbumUpload>, String>((
+  ref,
+  albumId,
+) async {
+  final pending = ref.watch(pendingAlbumUploadsProvider(albumId));
+  ref.watch(deviceAssetChangesProvider);
+  final assets = await deviceAssets(ref.watch(driftProvider), pending.map((p) => p.asset).toList());
+  final ids = assets.map((a) => a.id).toSet();
+  return pending.where((p) => ids.contains(p.asset.id)).toList();
+});

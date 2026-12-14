@@ -2,11 +2,13 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/services/map.service.dart';
 import 'package:immich_mobile/presentation/widgets/map/map.state.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/device_asset.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 
 final mapServiceProvider = Provider<MapService>(
   (ref) {
+    ref.watch(deviceAssetChangesProvider);
     final user = ref.watch(currentUserProvider);
     if (user == null) {
       throw Exception('User must be logged in to access map');
