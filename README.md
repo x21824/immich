@@ -1,6 +1,6 @@
 ## Android backup fix
 
-This fork is based on Immich 3.4.2 and fixes the Android app stopping after 3 uploads per open because a cancelled backup run could switch off the run that replaced it. Apart from this fix, its regression tests, and the fork build workflow, it is otherwise unmodified [upstream Immich](https://github.com/immich-app/immich) under the AGPL-3.0 license.
+This fork is based on Immich 3.4.2 and fixes the Android app stopping after 3 uploads per open because a cancelled backup run could switch off the run that replaced it. It also makes the Android app upload only while it is open on screen: the background upload helper is switched off (one setting, `kUploadOnlyWhileAppOpen` in `mobile/lib/domain/services/background_worker.service.dart`). Apart from these changes, their regression tests, and the fork build workflow, it is otherwise unmodified [upstream Immich](https://github.com/immich-app/immich) under the AGPL-3.0 license.
 
 <p align="center"> 
   <br/>

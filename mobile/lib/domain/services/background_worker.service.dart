@@ -31,18 +31,25 @@ import 'package:immich_mobile/utils/debug_print.dart';
 import 'package:immich_mobile/wm_executor.dart';
 import 'package:logging/logging.dart';
 
+/// Fork setting: Android uploads happen only while the app is open; the background worker never uploads.
+const bool kUploadOnlyWhileAppOpen = true;
+
 class BackgroundWorkerFgService {
   final BackgroundWorkerFgHostApi _foregroundHostApi;
 
   const BackgroundWorkerFgService(this._foregroundHostApi);
 
   // TODO: Move this call to native side once old timeline is removed
-  Future<void> enable() => _foregroundHostApi.enable();
+  // Fork: with kUploadOnlyWhileAppOpen, never schedule background work; cancel anything left from an earlier build.
+  Future<void> enable() => kUploadOnlyWhileAppOpen ? _foregroundHostApi.disable() : _foregroundHostApi.enable();
 
   Future<void> saveNotificationMessage(String title, String body) =>
       _foregroundHostApi.saveNotificationMessage(title, body);
 
   Future<void> configure({int? minimumDelaySeconds, bool? requireCharging}) {
+    if (kUploadOnlyWhileAppOpen) {
+      return _foregroundHostApi.disable();
+    }
     final backup = SettingsRepository.instance.appConfig.backup;
     return _foregroundHostApi.configure(
       BackgroundWorkerSettings(
@@ -294,6 +301,13 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
 
       if (CurrentPlatform.isIOS) {
         await _ref?.read(backupProvider.notifier).startBackupWithURLSession(currentUser.id, remoteSync);
+        return false;
+      }
+
+      // Fork choice: on Android, uploads run only while the app is open. The background worker still syncs and
+      // hashes (so the next open starts uploading at once) but never uploads by itself.
+      if (kUploadOnlyWhileAppOpen) {
+        _logger.info("Background upload skipped: this build uploads only while the app is open");
         return false;
       }
 
